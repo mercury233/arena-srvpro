@@ -5,7 +5,7 @@ const http = require("http");
 const url = require("url");
 const fs = require("fs");
 const os = require("os");
-const { randomUUID } = require("crypto");
+const { randomUUID, createHash } = require("crypto");
 const { spawn } = require("child_process");
 
 const merge = require("deepmerge");
@@ -14,6 +14,7 @@ const logger = require("./logger.js");
 const { RoomRegistry } = require("./room-registry.js");
 const { RoomObserverStream } = require("./room-observer-stream.js");
 const { roomNameToHostInfo } = require("./utility.js");
+const { createTrace, createResultCache } = require("./divergence.js");
 const log = logger.createLogger({ name: "SRVPro" });
 const SERVER_INSTANCE_ID = randomUUID();
 const OBSERVER_MODE_INCLUDE_CHAT = 0x4;
@@ -62,6 +63,7 @@ const settings = merge(default_config, config, {
   arrayMerge: (destination, source) => source,
 });
 
+const traceCache = createResultCache(settings.modules.divergence_cache);
 setting_save(settings);
 
 // 读取数据
@@ -365,6 +367,7 @@ class Room {
       hostinfo || JSON.parse(JSON.stringify(settings.hostinfo)),
     );
     this.name = name;
+    this.trace = createTrace(name);
     this.players = [];
     this.established = false;
     this.scores = {};
@@ -398,6 +401,7 @@ class Room {
       this.hostinfo.time_limit,
       this.hostinfo.replay_mode,
     ];
+    if (this.trace) param.push(this.trace.seed);
     ROOM_all.add(this);
     try {
       this.process = spawn("./ygopro", param, {
@@ -563,7 +567,7 @@ class Room {
       });
     }
     if (
-      settings.modules.record_match_scores &&
+      !this.trace && settings.modules.record_match_scores &&
       this.close_reason !== "admin-kick"
     ) {
       // Arena 不创建 Tag 房，手工 Tag 房的排行榜完整性不在本分支支持范围内。
@@ -578,6 +582,7 @@ class Room {
       !this.observerStream.failed &&
       !this.observerStream.packetBuffer.length;
     const watchers = this.observerStream ? this.observerStream.close() : [];
+    if (this.trace) traceCache.publish(this);
     ROOM_all.finishClosing(this);
     const players = this.players;
     this.players = [];
@@ -696,7 +701,7 @@ class Room {
     ) {
       this.finished = true;
       this.scores[client.name_vpass] = -9;
-      if (settings.modules.record_match_scores) {
+      if (!this.trace && settings.modules.record_match_scores) {
         ROOM_player_flee(client.name_vpass, ROOM_players_scores);
       }
     }
@@ -1120,7 +1125,7 @@ ygopro.stoc_follow("JOIN_GAME", false, (buffer, info, client) => {
       ygopro.constants.COLORS.GREEN,
     );
   }
-  if (settings.modules.record_match_scores) {
+  if (!room.trace && settings.modules.record_match_scores) {
     ygopro.stoc_send_chat_to_room(
       room,
       ROOM_player_get_score(client, ROOM_players_scores),
@@ -1145,9 +1150,11 @@ ygopro.stoc_follow("GAME_MSG", true, (buffer, info, client) => {
   }
   const msg = buffer.readInt8(0);
   const msg_name = ygopro.constants.MSG[msg];
+  if (room.trace && msg_name === "RETRY") room.trace.error = "RETRY";
   if (msg_name === "START") {
     const playertype = buffer.readUInt8(1);
     client.is_first = !(playertype & 0xf);
+    if (room.trace && client.pos < 2 && client.is_first) room.trace.first = client.name;
     client.lp = room.hostinfo.start_lp;
     room.duel_stage = ygopro.constants.DUEL_STAGE.DUELING;
     if (client.pos === 0) {
@@ -1187,6 +1194,11 @@ ygopro.stoc_follow("GAME_MSG", true, (buffer, info, client) => {
       pos = pos * 2;
     }
     room.winner = pos;
+    if (room.trace) {
+      room.trace.winner = pos === 2 ? "draw" : room.dueling_players[pos]?.name;
+      if (buffer[2] === 3) room.trace.error = "timeout";
+      if (buffer[2] === 4) room.trace.error = "disconnect";
+    }
     room.turn = 0;
     room.duel_stage = ygopro.constants.DUEL_STAGE.END;
     if (room && !room.finished && room.dueling_players[pos]) {
@@ -1359,6 +1371,32 @@ ygopro.stoc_follow("DUEL_START", false, (buffer, info, client) => {
   }
 });
 
+ygopro.stoc_follow("REPLAY", true, (buffer, info, client) => {
+  const room = getClientRoom(client);
+  if (room?.trace && client.pos === 0) {
+    // ExtendedReplayHeader contains the actual seed after the 32-byte base header.
+    room.trace.verified = buffer.subarray(32, 64).toString("base64") === room.trace.seed;
+    room.trace.replay = buffer.toString("base64");
+    traceCache.publish(room);
+  }
+  return false;
+});
+
+function recordAction(client, value) {
+  const room = getClientRoom(client);
+  if (!room?.trace || client.pos >= 2 || room.trace.winner) return;
+  if (room.trace.actions.length >= 4096 || value.length > 512) {
+    room.trace.error = "response limit";
+    return;
+  }
+  room.trace.actions.push([client.name, value, room.turn]);
+}
+
+ygopro.ctos_follow("RESPONSE", true, (buffer, info, client) => {
+  recordAction(client, buffer.toString("hex"));
+  return false;
+});
+
 ygopro.ctos_follow("SURRENDER", true, (buffer, info, client) => {
   const room = getClientRoom(client);
   if (!room) {
@@ -1367,6 +1405,7 @@ ygopro.ctos_follow("SURRENDER", true, (buffer, info, client) => {
   if (room.duel_stage === ygopro.constants.DUEL_STAGE.BEGIN) {
     return true;
   }
+  recordAction(client, "surrender");
   return false;
 });
 
@@ -1379,6 +1418,9 @@ ygopro.ctos_follow("UPDATE_DECK", true, (buffer, info, client) => {
     // Prevent attack, see https://github.com/Fluorohydride/ygopro/issues/2174
     CLIENT_kick(client);
     return true;
+  }
+  if (room.trace) {
+    room.trace.decks[client.name] = createHash("sha256").update(buffer).digest("hex");
   }
   return false;
 });
@@ -1423,6 +1465,18 @@ if (settings.modules.http) {
   function requestListener(request, response) {
     const u = url.parse(request.url, true);
     response.setHeader("X-Server-Instance-ID", SERVER_INSTANCE_ID);
+    if (u.pathname === "/api/dueltrace") {
+      response.setHeader("Content-Type", "application/json");
+      if (!authenticate(u.query.username, u.query.pass)) {
+        response.writeHead(403);
+        response.end("{}");
+        return;
+      }
+      const data = traceCache.results.get(u.query.room);
+      response.writeHead(data ? 200 : 202);
+      response.end(data || "{}");
+      return;
+    }
     if (u.pathname === "/api/halfwaywatch") {
       if (!authenticate(u.query.username, u.query.pass)) {
         response.writeHead(403, {

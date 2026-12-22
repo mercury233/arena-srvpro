@@ -25,6 +25,10 @@
     "max_rooms_count": 0,
     "enable_halfway_watch": true,
     "record_match_scores": true,
+    "divergence_cache": {
+      "max_entries": 20000,
+      "max_mib": 128
+    },
     "replay_path": "./replays/",
     "i18n": {
       "auto_pick": false,

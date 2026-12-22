@@ -29,6 +29,7 @@ test("converts Single, Match and Tag room prefixes to host info", () => {
   const tag = roomNameToHostInfo("T#arena", createHostInfo());
 
   assert.equal(single.mode, 0);
+  assert.equal(roomNameToHostInfo("D#123", { ...createHostInfo(), mode: 1 }).mode, 0);
   assert.equal(match.mode, 1);
   assert.equal(tag.mode, 2);
   assert.equal(tag.start_lp, 16000);
