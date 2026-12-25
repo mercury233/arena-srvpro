@@ -4,7 +4,7 @@ const { createHash } = require("node:crypto");
 
 // The last character distinguishes the two single-duel rooms, not their seeds.
 function createTrace(name) {
-  if (!/^D#[0-9a-f]{16}[ab]$/.test(name)) return null;
+  if (!/^[DP]#[0-9a-f]{16}[ab]$/.test(name)) return null;
   return {
     seed: createHash("sha256").update(name.slice(0, -1)).digest("base64"),
     decks: {},

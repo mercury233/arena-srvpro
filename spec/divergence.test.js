@@ -75,6 +75,10 @@ test("paired rooms use identical 32-byte seeds, ordinary rooms remain untracked"
   for (const name of ["M#123456789", "S#123", "S#D0123456789abcdea", "T#123", prefix + "x"])
     assert.equal(createTrace(name), null);
   const trace = createTrace(prefix + "a");
+  const fixed = createTrace("P#0123456789abcdefa");
+  assert.equal(fixed.seed, createTrace("P#0123456789abcdefb").seed);
+  assert.notEqual(fixed.seed, trace.seed);
+  assert.equal(createTrace("P#0123456789abcdefx"), null);
   assert.equal(Buffer.from(trace.seed, "base64").length, 32);
   assert.equal(trace.seed, createTrace(prefix + "b").seed);
   assert.notEqual(trace.seed, createTrace("D#1123456789abcdefa").seed);

@@ -37,6 +37,17 @@ test("converts Single, Match and Tag room prefixes to host info", () => {
   assert.equal("comment" in match, false);
 });
 
+test("pseudo shuffle applies to both fixed-hand rooms and custom rules", () => {
+  for (const name of ["P#0123456789abcdefa", "P#0123456789abcdefb"]) {
+    const info = roomNameToHostInfo(name, { ...createHostInfo(), mode: 1 });
+    assert.equal(info.mode, 0);
+    assert.equal(info.no_shuffle_deck, true);
+  }
+  for (const name of ["NS#arena", "NOSHUFFLE#arena"])
+    assert.equal(roomNameToHostInfo(name, createHostInfo()).no_shuffle_deck, true);
+  assert.equal(roomNameToHostInfo("D#0123456789abcdefa", createHostInfo()).no_shuffle_deck, false);
+});
+
 test("converts legacy positional room rules to host info", () => {
   const hostinfo = roomNameToHostInfo(
     "12TTF12000,7,2#arena",
