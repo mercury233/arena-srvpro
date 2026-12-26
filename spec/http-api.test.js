@@ -96,6 +96,7 @@ test("HTTP APIs expose a stable server instance ID that changes after restart", 
     JSON.stringify({
       port: tcpPort,
       modules: {
+        divergence_cache: { max_entries: 30000 },
         http: {
           port: httpPort,
           public_roomlist: false,
@@ -143,11 +144,9 @@ test("HTTP APIs expose a stable server instance ID that changes after restart", 
     enableHalfwayWatch: false,
     serverInstanceId: countBody.serverInstanceId,
   });
-  assert.equal(
-    JSON.parse(fs.readFileSync(path.join(cwd, "config", "config.json"), "utf8"))
-      .modules.enable_halfway_watch,
-    false,
-  );
+  const saved = JSON.parse(fs.readFileSync(path.join(cwd, "config", "config.json"), "utf8"));
+  assert.equal(saved.modules.enable_halfway_watch, false);
+  assert.deepEqual(saved.modules.divergence_cache, { max_entries: 30000, max_mib: 128 });
 
   const roomsResponse = await request(
     httpPort,

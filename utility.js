@@ -22,7 +22,12 @@ function roomNameToHostInfo(name, hostinfo) {
   delete hostinfo.comment;
 
   let param;
-  if (name.startsWith("M#")) {
+  if (name.startsWith("P#")) {
+    hostinfo.mode = 0;
+    hostinfo.no_shuffle_deck = true;
+  } else if (name.startsWith("D#")) {
+    hostinfo.mode = 0;
+  } else if (name.startsWith("M#")) {
     hostinfo.mode = 1;
   } else if (name.startsWith("T#")) {
     hostinfo.mode = 2;
