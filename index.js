@@ -1420,9 +1420,29 @@ ygopro.ctos_follow("UPDATE_DECK", true, (buffer, info, client) => {
     return true;
   }
   if (room.trace) {
-    room.trace.decks[client.name] = createHash("sha256").update(buffer).digest("hex");
+    // WindBot can submit its deck before TYPE_CHANGE assigns the seat.
+    // Single duels never use the side deck. Keep only main and extra IDs.
+    const end = 8 + 4 * info.mainc;
+    client.traceDeck = buffer.length >= end ? Buffer.from(buffer.subarray(8, end)) : null;
   }
   return false;
+});
+
+ygopro.stoc_follow("DECK_COUNT", false, (buffer, info, client) => {
+  const room = getClientRoom(client);
+  if (!room?.trace || (client.pos !== 0 && client.pos !== 1)) return;
+  // YGOPro puts the recipient's counts first. WindBot sends main, extra and side in that order.
+  const deck = client.traceDeck;
+  if (!deck || buffer.length !== 12) return;
+  const main = buffer.readUInt16LE(0);
+  const extra = buffer.readUInt16LE(2);
+  if (deck.length !== 4 * (main + extra)) return;
+  room.trace.decks[client.name] = createHash("sha256").update(buffer.subarray(0, 4)).update(deck).digest("hex");
+  if (client.name !== "C") return;
+  room.trace.challengerDeck = {
+    main: Array.from({ length: main }, (_, i) => deck.readUInt32LE(4 * i)),
+    extra: createHash("sha256").update(deck.subarray(4 * main)).digest("hex"),
+  };
 });
 
 ygopro.stoc_follow("SELECT_HAND", false, (buffer, info, client) => {

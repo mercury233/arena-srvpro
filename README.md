@@ -142,7 +142,8 @@ GET /api/dueltrace?username=arena&pass=YOUR_PASSWORD&room=D%230123456789abcdefa
 | 字段 | 含义 |
 | --- | --- |
 | `seed`、`verified` | 传给 YGOPro 的决斗种子，以及录像头中的实际种子是否与之相符 |
-| `decks` | 按玩家名记录的卡组提交数据 SHA-256 摘要，可用于检查卡组内容和顺序 |
+| `decks` | 按玩家名记录的 SHA-256 摘要，涵盖主卡组和额外卡组各自的张数及按提交顺序排列的卡片 ID，忽略副卡组 |
+| `challengerDeck` | 仅为挑战者 `C` 提供。`main` 为按提交顺序排列的主卡组卡片 ID 列表，`extra` 为额外卡组卡片 ID 序列的 SHA-256 摘要 |
 | `first`、`winner` | 先攻方和胜者的玩家名，平局时 `winner` 为 `draw` |
 | `actions` | 按提交顺序排列的 `[玩家名, 响应十六进制字符串, 回合数]`，投降时响应为 `surrender` |
 | `replay` | Base64 编码的原始录像，解码后可保存为 `.yrp` |

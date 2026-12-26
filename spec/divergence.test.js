@@ -18,19 +18,56 @@ function setupTrace(name) {
     duel_count: 0, hostinfo: { mode: 0 }, scores: {},
   };
   vm.runInNewContext(source.slice(source.indexOf('ygopro.stoc_follow("GAME_MSG"'), source.indexOf('// HTTP 管理接口')), {
-    ygopro, getClientRoom: () => room, traceCache,
+    ygopro, getClientRoom: () => room, traceCache, Buffer,
     createHash: require("node:crypto").createHash,
   });
   const message = ygopro.stoc_follows[1].callback;
   const header = Buffer.concat([Buffer.alloc(32), Buffer.from(room.trace.seed, "base64")]);
-  return { players, message, header };
+  return { players, message, header, trace: room.trace };
 }
+
+test("challenger deck uses the recipient's counts and ignores spectator packets", () => {
+  const { players, trace } = setupTrace("D#0000000000000010a");
+  const challenger = players[1];
+  challenger.name = "C";
+  players[0].name = "O";
+  const packet = Buffer.alloc(24);
+  [3, 1, 12345678, 12345678, 8888, 5555].forEach((id, i) => packet.writeUInt32LE(id, i * 4));
+  const update = ygopro.ctos_follows[2].callback;
+  const count = ygopro.stoc_follows[9].callback;
+  delete challenger.pos;
+  update(packet, ygopro.decodePayload("CTOS", 2, packet), challenger);
+  ygopro.stoc_follows[19].callback(null, { type: 1 }, challenger);
+  const counts = Buffer.from([2, 0, 1, 0, 1, 0, 40, 0, 15, 0, 0, 0]);
+  count(counts.subarray(0, 6), null, challenger);
+  count(Buffer.alloc(12), null, challenger);
+  assert.equal(trace.challengerDeck, undefined);
+  count(counts, null, challenger);
+  const digest = trace.decks.C;
+  const spectator = { name: "C", pos: 7 };
+  update(Buffer.alloc(8), { mainc: 0, sidec: 0 }, spectator);
+  count(counts, null, spectator);
+  assert.equal(trace.decks.C, digest);
+  assert.deepEqual(Array.from(trace.challengerDeck.main), [12345678, 12345678]);
+  const hash = bytes => require("node:crypto").createHash("sha256").update(bytes).digest("hex");
+  assert.equal(trace.challengerDeck.extra, hash(packet.subarray(16, 20)));
+  assert.equal(trace.challengerDeck.side, undefined);
+  const noSide = Buffer.from(packet.subarray(0, 20));
+  noSide.writeUInt32LE(0, 4);
+  counts.writeUInt16LE(0, 4);
+  for (const player of players) {
+    update(noSide, ygopro.decodePayload("CTOS", 2, noSide), player);
+    count(counts, null, player);
+    assert.equal(trace.decks[player.name], digest);
+  }
+});
 
 test("real protocol hooks trace reordered players, responses and the replay header", () => {
   const name = "D#0000000000000001a";
   const { players, message, header } = setupTrace(name);
   for (const player of players) {
     ygopro.ctos_follows[2].callback(Buffer.alloc(8), { mainc: 0, sidec: 0 }, player);
+    ygopro.stoc_follows[9].callback(Buffer.alloc(12), null, player);
     message(Buffer.from([4, 1 - player.pos]), null, player);
   }
   ygopro.ctos_follows[1].callback(Buffer.from([0xab]), null, players[1]);
@@ -42,6 +79,7 @@ test("real protocol hooks trace reordered players, responses and the replay head
   assert.equal(data.winner, "O");
   assert.equal(data.verified, true);
   assert.deepEqual(data.actions, [["O", "ab", 0]]);
+  assert.ok(data.decks.C);
   assert.equal(data.decks.C, data.decks.O);
 });
 
